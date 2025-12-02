@@ -1,0 +1,187 @@
+# CLIA Default Configuration
+# =========================
+# This is the default configuration template for CLIA.
+# Copy this file to ~/.clia/config.yaml and customize as needed.
+
+# Application settings
+app:
+  name: clia
+  version: "0.1.0"
+  debug: false
+  log_level: INFO
+
+# LLM Provider Configuration
+provider:
+  # Provider name: anthropic, openai, ollama, google
+  name: anthropic
+  
+  # Model to use (provider-specific)
+  model: claude-3-5-sonnet-20241022
+  
+  # API key (use environment variable reference)
+  api_key: ${ANTHROPIC_API_KEY}
+  
+  # Base URL override (useful for proxies or self-hosted)
+  base_url: null
+  
+  # Request timeout in seconds
+  timeout: 120
+  
+  # Maximum retries on failure
+  max_retries: 3
+  
+  # Temperature (0.0 - 2.0)
+  temperature: 0.7
+  
+  # Max tokens in response
+  max_tokens: 4096
+
+# Fallback providers (used if primary fails)
+fallback_providers:
+  - name: openai
+    model: gpt-4-turbo-preview
+    api_key: ${OPENAI_API_KEY}
+  - name: ollama
+    model: llama3.2
+    base_url: http://localhost:11434
+
+# Rate limiting
+rate_limit:
+  # Requests per minute
+  requests_per_minute: 60
+  
+  # Tokens per minute
+  tokens_per_minute: 100000
+  
+  # Enable rate limiting
+  enabled: true
+
+# Approval workflow
+approval:
+  # YOLO mode: skip all approvals (dangerous!)
+  yolo_mode: false
+  
+  # Operations that always require approval
+  dangerous_operations:
+    - shell_execute
+    - file_write
+    - file_delete
+    - git_push
+    - npm_publish
+  
+  # Auto-approve these patterns (regex)
+  auto_approve_patterns:
+    - 'read_file:.*\.py$'
+    - 'search:.*'
+  
+  # Timeout for approval prompts (seconds)
+  timeout: 60
+
+# Extended thinking configuration
+thinking:
+  # Enable thinking extraction
+  enabled: true
+  
+  # Display mode: hidden, collapsed, expanded
+  display: collapsed
+  
+  # Store thinking in database
+  persist: true
+
+# Persistence configuration
+persistence:
+  # Database path
+  database_path: ~/.clia/data/clia.db
+  
+  # Enable WAL mode for better concurrency
+  wal_mode: true
+  
+  # Connection pool size
+  pool_size: 5
+  
+  # Checkpoint interval (messages)
+  checkpoint_interval: 10
+
+# CLI configuration
+cli:
+  # Color scheme: dark, light, auto
+  theme: dark
+  
+  # Enable syntax highlighting
+  syntax_highlighting: true
+  
+  # Maximum output lines before truncation
+  max_output_lines: 500
+  
+  # History file location
+  history_file: ~/.clia/history
+  
+  # Maximum history size
+  max_history: 10000
+  
+  # Enable multiline input mode
+  multiline: true
+
+# Tool configuration
+tools:
+  # Enable built-in tools
+  builtin:
+    file_ops: true
+    shell: true
+    search: true
+  
+  # Plugin directories for custom tools
+  plugin_dirs:
+    - ~/.clia/plugins
+    - ./plugins
+  
+  # Shell execution settings
+  shell:
+    # Default shell
+    shell: /bin/bash
+    
+    # Default timeout (seconds)
+    timeout: 30
+    
+    # Working directory
+    cwd: null
+    
+    # Environment variables to pass
+    env: {}
+
+# Agent configuration
+agents:
+  # Default agent settings
+  default:
+    system_prompt: |
+      You are CLIA, a helpful coding assistant.
+      You help users with coding tasks by reading, writing, and modifying files.
+      Always explain your reasoning and ask for clarification when needed.
+    
+    # Max conversation turns before summarization
+    max_turns: 50
+    
+    # Enable conversation summarization
+    summarization: true
+  
+  # Pipeline-specific settings
+  pipelines:
+    coding:
+      enabled: true
+      review_iterations: 2
+    review:
+      enabled: true
+      auto_fix: false
+
+# Logging configuration
+logging:
+  # Log file location
+  file: ~/.clia/logs/clia.log
+  
+  # Log format
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  
+  # Rotate logs
+  rotate: true
+  max_size_mb: 10
+  backup_count: 5
