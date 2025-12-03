@@ -4,9 +4,10 @@ CLI interface for CLIA.
 This module provides the terminal user interface built with prompt-toolkit:
 
 - CliApplication: Main CLI application
-- Layout: UI layout management
+- TerminalUI: Full-screen terminal UI with fixed input area
 - InputHandler: Input processing
 - OutputHandler: Output rendering
+- StatusBar: Status bar display
 - Completion: Auto-completion system
 - Commands: Slash command handling
 
@@ -21,6 +22,8 @@ __all__ = [
     "CliApplication",
     "InputHandler",
     "OutputHandler",
+    "StatusBar",
+    "TerminalUI",
 ]
 
 
@@ -38,4 +41,12 @@ def __getattr__(name: str) -> object:
         from clia.cli.output_handler import OutputHandler
 
         return OutputHandler
+    if name == "StatusBar":
+        from clia.cli.status_bar import StatusBar
+
+        return StatusBar
+    if name == "TerminalUI":
+        from clia.cli.ui import TerminalUI
+
+        return TerminalUI
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

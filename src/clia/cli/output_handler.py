@@ -6,6 +6,7 @@ This module handles output display with syntax highlighting.
 
 from __future__ import annotations
 
+import shutil
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -118,6 +119,17 @@ class OutputHandler:
     def print_newline(self) -> None:
         """Print a newline."""
         self.print("")
+
+    def print_divider(self, width: int | None = None) -> None:
+        """Print a horizontal divider line.
+
+        Args:
+            width: Width of divider. Defaults to terminal width.
+        """
+        if width is None:
+            width = shutil.get_terminal_size().columns
+        divider = "\u2500" * width
+        self.print(f"{self._color(self.DIM)}{divider}{self._color(self.RESET)}")
 
     def print_info(self, message: str) -> None:
         """Print info message.

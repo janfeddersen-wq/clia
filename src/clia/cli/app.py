@@ -63,6 +63,7 @@ class CliApplication:
         self._debug = debug
         self._is_running = False
         self._command_handler: Any = None
+        self._ui: Any = None
 
     @property
     def is_running(self) -> bool:
@@ -86,18 +87,16 @@ class CliApplication:
         if self._command_handler and self._command_handler.yolo_mode:
             return ApprovalResponse(approved=True, reason="YOLO mode")
 
-        from clia.cli.output_handler import OutputHandler
-        output = OutputHandler(self._config.cli, self._no_color)
-
-        output.print_warning(f"\nTool approval required: {request.tool_name}")
-        output.print(f"  Risk level: {request.risk_level}")
-        output.print(f"  Reason: {request.reason}")
-        output.print(f"  Arguments: {request.arguments}")
-        output.print("")
+        if self._ui:
+            self._ui.append_output(f"\n⚠ Tool approval required: {request.tool_name}")
+            self._ui.append_output(f"  Risk level: {request.risk_level}")
+            self._ui.append_output(f"  Reason: {request.reason}")
+            self._ui.append_output(f"  Arguments: {request.arguments}")
+            self._ui.append_output("Allow? [y/n/a(lways)/N(ever)]: ")
 
         try:
             from prompt_toolkit import prompt
-            response = prompt("Allow? [y/n/a(lways)/N(ever)]: ").strip().lower()
+            response = prompt("").strip().lower()
 
             if response in ("y", "yes"):
                 return ApprovalResponse(approved=True, reason="User approved")
@@ -117,43 +116,60 @@ class CliApplication:
         Args:
             shutdown_event: Event to signal shutdown.
         """
-        from clia.cli.input_handler import InputHandler
-        from clia.cli.output_handler import OutputHandler
+        from clia.cli.status_bar import StatusBar
+        from clia.cli.ui import TerminalUI
         from clia.cli.commands import CommandHandler
-        from clia.cli.completion import CliaCompleter
+        from clia.cli.output_handler import OutputHandler
         from clia.providers.base import ProviderError
 
         self._is_running = True
 
-        history_file = self._config.cli.history_file.expanduser()
-        input_handler = InputHandler(self._config.cli, self._no_color)
+        status_bar = StatusBar(no_color=self._no_color)
+        status_bar.update(
+            agent="main",
+            model=self._config.provider.model,
+            max_context=200000,
+        )
+
+        self._ui = TerminalUI(status_bar=status_bar, no_color=self._no_color)
         output_handler = OutputHandler(self._config.cli, self._no_color)
 
+        history_file = self._config.cli.history_file.expanduser()
         self._command_handler = CommandHandler(
             orchestrator=self._orchestrator,
             output_handler=output_handler,
             config=self._config,
             store=self._store,
             history_file=history_file,
+            ui=self._ui,
         )
 
         try:
             await self._orchestrator.initialize()
             await self._orchestrator.start_session("default")
         except Exception as e:
-            output_handler.print_error(f"Failed to initialize: {e}")
+            print(f"Failed to initialize: {e}")
             if self._debug:
-                output_handler.print(traceback.format_exc())
+                print(traceback.format_exc())
             return
 
-        output_handler.print_welcome()
+        self._ui.append_output(
+            "╔════════════════════════════════════════╗\n"
+            "║  CLIA - CLI Coding Assistant           ║\n"
+            "║  Type /help for available commands     ║\n"
+            "╚════════════════════════════════════════╝"
+        )
 
-        try:
+        async def input_loop() -> None:
+            """Process user input in a loop."""
             while self._is_running and not shutdown_event.is_set():
                 try:
-                    user_input = await input_handler.get_input()
+                    user_input = await self._ui.get_input()
 
-                    if user_input is None or user_input == "":
+                    if user_input is None:
+                        break
+
+                    if not user_input.strip():
                         continue
 
                     if user_input.startswith("/"):
@@ -162,34 +178,68 @@ class CliApplication:
                             break
                         continue
 
-                    output_handler.print_thinking()
+                    self._ui.append_output("\n💭 Thinking...")
 
                     try:
                         response = await self._orchestrator.process_message(user_input)
-                        output_handler.print_response(response)
+
+                        if response.thinking:
+                            self._ui.append_output(f"\n💭 {response.thinking}")
+
+                        self._ui.append_output(f"\n{response.content}")
 
                         if response.tool_calls:
-                            output_handler.print_tool_calls(response.tool_calls)
+                            self._ui.append_output("\nTools used:")
+                            for call in response.tool_calls:
+                                self._ui.append_output(f"  • {call.get('name', 'unknown')}")
+
+                        if response.usage:
+                            status_bar.add_tokens(
+                                prompt_tokens=response.usage.get("prompt_tokens", 0),
+                                completion_tokens=response.usage.get("completion_tokens", 0),
+                            )
+
+                        if response.metadata.get("model"):
+                            status_bar.update(model=response.metadata["model"])
 
                     except ProviderError as e:
-                        output_handler.print_error(f"Provider error: {e}")
+                        self._ui.append_output(f"\n✗ Provider error: {e}")
                         if self._debug:
-                            output_handler.print(traceback.format_exc())
+                            self._ui.append_output(traceback.format_exc())
                     except Exception as e:
-                        output_handler.print_error(f"Error: {e}")
+                        self._ui.append_output(f"\n✗ Error: {e}")
                         if self._debug:
-                            output_handler.print(traceback.format_exc())
+                            self._ui.append_output(traceback.format_exc())
                         logger.exception("Error processing message")
 
                 except KeyboardInterrupt:
-                    output_handler.print_info("\nUse /exit or Ctrl+D to quit.")
+                    self._ui.append_output("\nℹ Use /exit or Ctrl+D to quit.")
                 except EOFError:
                     break
 
+            self._ui.exit()
+
+        try:
+            ui_task = asyncio.create_task(self._ui.run())
+            input_task = asyncio.create_task(input_loop())
+
+            done, pending = await asyncio.wait(
+                [ui_task, input_task],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+
+            for task in pending:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
         finally:
             self._is_running = False
-            output_handler.print_goodbye()
 
     async def shutdown(self) -> None:
         """Shutdown the CLI application."""
         self._is_running = False
+        if self._ui:
+            self._ui.exit()

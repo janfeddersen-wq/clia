@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from clia.agents.orchestrator import AgentOrchestrator
     from clia.cli.output_handler import OutputHandler
+    from clia.cli.ui import TerminalUI
     from clia.config.models import Config
     from clia.persistence.store import ConversationStore
 
@@ -77,6 +78,7 @@ class CommandHandler:
         config: Config | None = None,
         store: ConversationStore | None = None,
         history_file: Path | None = None,
+        ui: TerminalUI | None = None,
     ) -> None:
         """Initialize command handler.
 
@@ -86,13 +88,54 @@ class CommandHandler:
             config: Application config.
             store: Conversation store.
             history_file: Path to history file.
+            ui: Terminal UI for output.
         """
         self._orchestrator = orchestrator
         self._output = output_handler
         self._config = config
         self._store = store
         self._history_file = history_file
+        self._ui = ui
         self._yolo_mode = False
+
+    def _print(self, message: str) -> None:
+        """Print message to UI or output handler.
+
+        Args:
+            message: Message to print.
+        """
+        if self._ui:
+            self._ui.append_output(message)
+        else:
+            self._print(message)
+
+    def _print_info(self, message: str) -> None:
+        """Print info message."""
+        if self._ui:
+            self._ui.append_output(f"ℹ {message}")
+        else:
+            self._print_info(message)
+
+    def _print_error(self, message: str) -> None:
+        """Print error message."""
+        if self._ui:
+            self._ui.append_output(f"✗ {message}")
+        else:
+            self._print_error(message)
+
+    def _print_success(self, message: str) -> None:
+        """Print success message."""
+        if self._ui:
+            self._ui.append_output(f"✓ {message}")
+        else:
+            self._print_success(message)
+
+    def _print_warning(self, message: str) -> None:
+        """Print warning message."""
+        if self._ui:
+            self._ui.append_output(f"⚠ {message}")
+        else:
+            self._print_warning(message)
 
     @property
     def yolo_mode(self) -> bool:
@@ -119,8 +162,8 @@ class CommandHandler:
             if cmd_name == cmd.name or cmd_name in cmd.aliases:
                 return await self._execute(cmd.name, args)
 
-        self._output.print_error(f"Unknown command: {cmd_name}")
-        self._output.print_info("Type /help for available commands.")
+        self._print_error(f"Unknown command: {cmd_name}")
+        self._print_info("Type /help for available commands.")
         return False
 
     async def _execute(self, name: str, args: list[str]) -> bool:
@@ -158,17 +201,20 @@ class CommandHandler:
 
     def _show_help(self) -> None:
         """Show help message."""
-        self._output.print_info("Available commands:\n")
+        self._print_info("Available commands:\n")
         for cmd in self.COMMANDS:
             aliases = f" ({', '.join(cmd.aliases)})" if cmd.aliases else ""
-            self._output.print(f"  /{cmd.name}{aliases}")
-            self._output.print(f"    {cmd.description}")
+            self._print(f"  /{cmd.name}{aliases}")
+            self._print(f"    {cmd.description}")
             if cmd.usage:
-                self._output.print(f"    Usage: {cmd.usage}")
+                self._print(f"    Usage: {cmd.usage}")
 
     def _clear_screen(self) -> None:
         """Clear the terminal screen."""
-        print("\033[2J\033[H", end="")
+        if self._ui:
+            self._ui.clear_output()
+        else:
+            print("\033[2J\033[H", end="")
 
     def _show_history(self, args: list[str]) -> None:
         """Show command history.
@@ -181,27 +227,27 @@ class CommandHandler:
             try:
                 count = int(args[0])
             except ValueError:
-                self._output.print_error("Invalid count. Usage: /history [count]")
+                self._print_error("Invalid count. Usage: /history [count]")
                 return
 
         if self._history_file is None or not self._history_file.exists():
-            self._output.print_info("No history available.")
+            self._print_info("No history available.")
             return
 
         try:
             lines = self._history_file.read_text().strip().split("\n")
             recent = lines[-count:] if len(lines) > count else lines
 
-            self._output.print_info(f"Recent history ({len(recent)} entries):\n")
+            self._print_info(f"Recent history ({len(recent)} entries):\n")
             for i, line in enumerate(recent, 1):
-                self._output.print(f"  {i:3}. {line}")
+                self._print(f"  {i:3}. {line}")
         except Exception as e:
-            self._output.print_error(f"Error reading history: {e}")
+            self._print_error(f"Error reading history: {e}")
 
     async def _handle_session(self, args: list[str]) -> None:
         """Handle session commands."""
         if not args:
-            self._output.print_info(
+            self._print_info(
                 f"Current session: {self._orchestrator.current_session_id}"
             )
             return
@@ -210,59 +256,59 @@ class CommandHandler:
 
         if action == "new":
             if len(args) < 2:
-                self._output.print_error("Usage: /session new <name>")
+                self._print_error("Usage: /session new <name>")
                 return
             session_id = await self._orchestrator.start_session(args[1])
-            self._output.print_success(f"Started session: {session_id}")
+            self._print_success(f"Started session: {session_id}")
 
         elif action == "list":
             if self._store is None:
-                self._output.print_error("Store not available.")
+                self._print_error("Store not available.")
                 return
             sessions = await self._store.list_sessions()
             if not sessions:
-                self._output.print_info("No sessions found.")
+                self._print_info("No sessions found.")
                 return
-            self._output.print_info(f"Sessions ({len(sessions)}):\n")
+            self._print_info(f"Sessions ({len(sessions)}):\n")
             for s in sessions:
                 current = " (current)" if s.id == self._orchestrator.current_session_id else ""
-                self._output.print(f"  • {s.name}{current}")
-                self._output.print(f"    ID: {s.id}")
+                self._print(f"  • {s.name}{current}")
+                self._print(f"    ID: {s.id}")
                 if s.description:
-                    self._output.print(f"    {s.description}")
+                    self._print(f"    {s.description}")
 
         elif action == "switch":
             if len(args) < 2:
-                self._output.print_error("Usage: /session switch <name>")
+                self._print_error("Usage: /session switch <name>")
                 return
             if self._store is None:
-                self._output.print_error("Store not available.")
+                self._print_error("Store not available.")
                 return
             session = await self._store.get_session_by_name(args[1])
             if session is None:
-                self._output.print_error(f"Session not found: {args[1]}")
+                self._print_error(f"Session not found: {args[1]}")
                 return
             await self._orchestrator.start_session(session.name)
-            self._output.print_success(f"Switched to session: {session.name}")
+            self._print_success(f"Switched to session: {session.name}")
 
         else:
-            self._output.print_error("Usage: /session [new <name>|list|switch <name>]")
+            self._print_error("Usage: /session [new <name>|list|switch <name>]")
 
     async def _handle_thread(self, args: list[str]) -> None:
         """Handle thread commands."""
         title = " ".join(args) if args else ""
         thread_id = await self._orchestrator.start_thread(title)
-        self._output.print_success(f"Started new thread: {thread_id}")
+        self._print_success(f"Started new thread: {thread_id}")
 
     async def _handle_checkpoint(self, args: list[str]) -> None:
         """Handle checkpoint commands."""
         if self._store is None:
-            self._output.print_error("Store not available.")
+            self._print_error("Store not available.")
             return
 
         thread_id = self._orchestrator.current_thread_id
         if thread_id is None:
-            self._output.print_error("No active thread.")
+            self._print_error("No active thread.")
             return
 
         if not args:
@@ -274,92 +320,92 @@ class CommandHandler:
             description = " ".join(args[1:]) if len(args) > 1 else ""
             messages = await self._store.list_messages(thread_id, limit=1)
             if not messages:
-                self._output.print_error("No messages in thread to checkpoint.")
+                self._print_error("No messages in thread to checkpoint.")
                 return
             checkpoint = await self._store.create_checkpoint(
                 thread_id=thread_id,
                 message_id=messages[-1].id,
                 description=description,
             )
-            self._output.print_success(f"Created checkpoint: {checkpoint.id}")
+            self._print_success(f"Created checkpoint: {checkpoint.id}")
 
         elif action == "list":
             checkpoints = await self._store.list_checkpoints(thread_id)
             if not checkpoints:
-                self._output.print_info("No checkpoints in current thread.")
+                self._print_info("No checkpoints in current thread.")
                 return
-            self._output.print_info(f"Checkpoints ({len(checkpoints)}):\n")
+            self._print_info(f"Checkpoints ({len(checkpoints)}):\n")
             for cp in checkpoints:
                 desc = f" - {cp.description}" if cp.description else ""
-                self._output.print(f"  • {cp.id[:8]}{desc}")
-                self._output.print(f"    Created: {cp.created_at}")
+                self._print(f"  • {cp.id[:8]}{desc}")
+                self._print(f"    Created: {cp.created_at}")
 
         elif action == "restore":
             if len(args) < 2:
-                self._output.print_error("Usage: /checkpoint restore <id>")
+                self._print_error("Usage: /checkpoint restore <id>")
                 return
             checkpoint_id = args[1]
             checkpoints = await self._store.list_checkpoints(thread_id)
             matching = [cp for cp in checkpoints if cp.id.startswith(checkpoint_id)]
             if not matching:
-                self._output.print_error(f"Checkpoint not found: {checkpoint_id}")
+                self._print_error(f"Checkpoint not found: {checkpoint_id}")
                 return
             if len(matching) > 1:
-                self._output.print_error("Ambiguous checkpoint ID. Be more specific.")
+                self._print_error("Ambiguous checkpoint ID. Be more specific.")
                 return
             success = await self._store.restore_checkpoint(matching[0].id)
             if success:
-                self._output.print_success(f"Restored to checkpoint: {matching[0].id}")
+                self._print_success(f"Restored to checkpoint: {matching[0].id}")
             else:
-                self._output.print_error("Failed to restore checkpoint.")
+                self._print_error("Failed to restore checkpoint.")
 
         else:
-            self._output.print_error("Usage: /checkpoint [create|list|restore <id>]")
+            self._print_error("Usage: /checkpoint [create|list|restore <id>]")
 
     def _toggle_yolo(self) -> None:
         """Toggle YOLO mode."""
         self._yolo_mode = not self._yolo_mode
         status = "enabled" if self._yolo_mode else "disabled"
         if self._yolo_mode:
-            self._output.print_warning(f"YOLO mode {status} - all tool approvals will be skipped!")
+            self._print_warning(f"YOLO mode {status} - all tool approvals will be skipped!")
         else:
-            self._output.print_success(f"YOLO mode {status} - tool approvals are active.")
+            self._print_success(f"YOLO mode {status} - tool approvals are active.")
 
     def _show_config(self) -> None:
         """Show current configuration."""
         if self._config is None:
-            self._output.print_error("Configuration not available.")
+            self._print_error("Configuration not available.")
             return
 
-        self._output.print_info("Current configuration:\n")
+        self._print_info("Current configuration:\n")
 
-        self._output.print("  Provider:")
-        self._output.print(f"    Name: {self._config.provider.name}")
-        self._output.print(f"    Model: {self._config.provider.model}")
-        self._output.print(f"    Temperature: {self._config.provider.temperature}")
-        self._output.print(f"    Max tokens: {self._config.provider.max_tokens}")
+        self._print("  Provider:")
+        self._print(f"    Name: {self._config.provider.name}")
+        self._print(f"    Model: {self._config.provider.model}")
+        self._print(f"    Temperature: {self._config.provider.temperature}")
+        self._print(f"    Max tokens: {self._config.provider.max_tokens}")
 
-        self._output.print("\n  CLI:")
-        self._output.print(f"    Theme: {self._config.cli.theme}")
-        self._output.print(f"    Syntax highlighting: {self._config.cli.syntax_highlighting}")
-        self._output.print(f"    History file: {self._config.cli.history_file}")
+        self._print("\n  CLI:")
+        self._print(f"    Theme: {self._config.cli.theme}")
+        self._print(f"    Syntax highlighting: {self._config.cli.syntax_highlighting}")
+        self._print(f"    History file: {self._config.cli.history_file}")
 
-        self._output.print("\n  Approval:")
-        self._output.print(f"    YOLO mode: {self._yolo_mode}")
-        self._output.print(f"    Timeout: {self._config.approval.timeout}s")
+        self._print("\n  Approval:")
+        self._print(f"    YOLO mode: {self._yolo_mode}")
+        self._print(f"    Timeout: {self._config.approval.timeout}s")
 
-        self._output.print("\n  Persistence:")
-        self._output.print(f"    Database: {self._config.persistence.database_path}")
+        self._print("\n  Persistence:")
+        self._print(f"    Database: {self._config.persistence.database_path}")
 
     def _list_tools(self) -> None:
         """List available tools."""
         tools = self._orchestrator.tool_registry.list_all()
         if not tools:
-            self._output.print_info("No tools registered.")
+            self._print_info("No tools registered.")
             return
 
-        self._output.print_info(f"Available tools ({len(tools)}):\n")
+        self._print_info(f"Available tools ({len(tools)}):\n")
         for tool in tools:
             risk = tool.risk_level.name.lower()
-            self._output.print(f"  • {tool.name} [{risk}]")
-            self._output.print(f"    {tool.metadata.description}")
+            self._print(f"  • {tool.name} [{risk}]")
+            self._print(f"    {tool.metadata.description}")
